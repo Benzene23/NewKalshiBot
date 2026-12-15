@@ -24,6 +24,7 @@ class Signal:
     title: str
     count: int = 0
     cost: float = 0.0    # price*count + fee
+    strategy: str = "forecast"
 
     def describe(self) -> str:
         return (f"{self.side.upper():>3} {self.ticker:<28} @ ${self.price:.2f}  "
@@ -67,3 +68,65 @@ def size_signal(sig: Signal, bankroll: float, cap: float, cfg) -> Signal:
     sig.count = count
     sig.cost = round(count * sig.price + taker_fee(sig.price, count), 2) if count else 0.0
     return sig
+
+
+def certain_outcome(m: dict, kind: str, reading: float, margin: float = 1.0) -> str | None:
+    """'yes'/'no' if an actual observed reading already decides this market, else None.
+
+    A day's official high can't be below any reading taken that day (and a low can't be above one).
+    `margin` absorbs rounding/source differences between NWS readings and the settlement source.
+    """
+    st, f, c = m["strike_type"], m.get("floor_strike"), m.get("cap_strike")
+    if kind == "high":
+        lo = reading - margin  # official high >= lo
+        if st == "between" and lo > c:
+            return "no"
+        if st == "less" and lo >= c:
+            return "no"
+        if st == "greater" and lo > f:
+            return "yes"
+    else:
+        hi = reading + margin  # official low <= hi
+        if st == "between" and hi < f:
+            return "no"
+        if st == "greater" and hi <= f:
+            return "no"
+        if st == "less" and hi < c:
+            return "yes"
+    return None
+
+
+def dead_bracket_signal(m: dict, kind: str, reading: float, cfg) -> Signal | None:
+    """Stale-quote sweeper: buy the side observations have already decided, if it's still cheap."""
+    side = certain_outcome(m, kind, reading)
+    if not side:
+        return None
+    ask = dollars(m, f"{side}_ask")
+    size = qty(m, "yes_ask_size" if side == "yes" else "yes_bid_size")
+    if ask is None or ask <= 0 or ask > cfg.dead_max_price:
+        return None
+    edge = 1.0 - ask - 0.07 * ask * (1 - ask)
+    if edge < cfg.dead_min_edge:
+        return None
+    return Signal(m["ticker"], m["event_ticker"], m["event_ticker"].split("-")[0], side, ask, 1.0, 1.0, edge,
+                  size, m.get("yes_sub_title" if side == "yes" else "no_sub_title") or m.get("title", ""),
+                  strategy="dead-bracket")
+
+
+def event_divergence(markets: list[dict], probs: dict) -> float | None:
+    """Total variation distance between the model's bucket distribution and the market's (mid prices).
+
+    0 = identical, 1 = no overlap. A large value means the model sees a different weather
+    regime than the market (e.g. a split ensemble on a marine-layer night), which is more often
+    a model failure than a market failure.
+    """
+    mids = []
+    for m in markets:
+        b, a = dollars(m, "yes_bid"), dollars(m, "yes_ask")
+        if a is None:
+            return None
+        mids.append(((b or 0.0) + a) / 2)
+    tot = sum(mids)
+    if tot <= 0:
+        return None
+    return 0.5 * sum(abs(probs[m["ticker"]] - x / tot) for m, x in zip(markets, mids))

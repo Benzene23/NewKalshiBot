@@ -45,6 +45,7 @@ class Forecast:
     members: list = field(default_factory=list)  # [(weight, mean, sigma)] for X
     center: float | None = None
     notes: dict = field(default_factory=dict)
+    biases: dict = field(default_factory=dict)
 
     def cdf(self, k: int) -> float:
         """P(Y <= k)."""
@@ -113,7 +114,7 @@ def _source_values(wx: WeatherData, st: Station, start, end, kind, with_nws=True
     return {k: v for k, v in out.items() if v is not None}
 
 
-def source_biases(wx: WeatherData, st: Station, kind: str, now: datetime) -> tuple[dict, int]:
+def source_biases(wx: WeatherData, st: Station, kind: str, now: datetime, official: dict | None = None):
     """Per-source mean of (observed extreme - source extreme) over the last completed climate days.
 
     Gridded models miss what a particular airport thermometer sees (coastline, urban heat,
@@ -122,15 +123,21 @@ def source_biases(wx: WeatherData, st: Station, kind: str, now: datetime) -> tup
     NWS's own past forecasts aren't available for free, so the NWS source gets no correction.
     """
     diffs = {"ens": [], "det": []}
+    n_official = 0
     tz_today = climate_window(st, now.date())
     today = now.date() if now >= tz_today[0] else now.date() - timedelta(days=1)
     for back in range(1, BIAS_DAYS + 1):
         s, e = climate_window(st, today - timedelta(days=back))
         if e > now:
             continue
-        truth, _, obs = observed_extreme(wx, st, s, e, kind)
-        if truth is None or len(obs) < 18:
-            continue
+        day = today - timedelta(days=back)
+        if official and day in official:
+            truth = official[day]  # Kalshi's settled value: exactly what we're predicting
+            n_official += 1
+        else:
+            truth, _, obs = observed_extreme(wx, st, s, e, kind)
+            if truth is None or len(obs) < 18:
+                continue
         for k, v in _source_values(wx, st, s, e, kind, with_nws=False, full=True).items():
             diffs[k].append(truth - v)
     out, n = {}, 0
@@ -138,10 +145,10 @@ def source_biases(wx: WeatherData, st: Station, kind: str, now: datetime) -> tup
         if d:
             n = max(n, len(d))
             out[k] = max(-6.0, min(6.0, sum(d) / len(d) * len(d) / (len(d) + 3)))
-    return out, n
+    return out, n, n_official
 
 
-def build_forecast(wx: WeatherData, st: Station, kind: str, day, now: datetime) -> Forecast:
+def build_forecast(wx: WeatherData, st: Station, kind: str, day, now: datetime, official: dict | None = None) -> Forecast:
     start, end = climate_window(st, day)
     fc = Forecast(st, kind, day)
     sign = 1 if kind == "high" else -1
@@ -165,7 +172,7 @@ def build_forecast(wx: WeatherData, st: Station, kind: str, day, now: datetime) 
         if fc.observed is not None:
             return fc
         raise RuntimeError(f"no forecast data for {st.icao}")
-    biases, n_bias = source_biases(wx, st, kind, now)
+    biases, n_bias, n_official = source_biases(wx, st, kind, now, official)
     corrected = {}
     for k, v in vals.items():
         if k == "nws":
@@ -179,7 +186,9 @@ def build_forecast(wx: WeatherData, st: Station, kind: str, day, now: datetime) 
 
     fc.notes.update({k: round(v, 1) for k, v in vals.items()})
     fc.notes.update({f"bias_{k}": round(v, 1) for k, v in biases.items()})
-    fc.notes.update(bias_days=n_bias, hours_ahead=round(hours_ahead, 1))
+    fc.notes.update(bias_days=n_bias, bias_official_days=n_official, hours_ahead=round(hours_ahead, 1),
+                    sigma=round(min(3.2, 1.1 + 0.045 * hours_ahead), 2))
+    fc.biases = biases
 
     # 3) spread: ensemble shape around the blended centre, widened with lead time
     sigma = min(3.2, 1.1 + 0.045 * hours_ahead)

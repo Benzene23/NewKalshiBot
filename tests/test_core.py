@@ -5,13 +5,16 @@ from types import SimpleNamespace
 import pytest
 
 from kalshibot.config import Config
-from kalshibot.journal import Journal
+from kalshibot.db import DB
 from kalshibot.kalshi import KalshiClient, dollars, qty
 from kalshibot.model import EXACT_GAP, Forecast
 from kalshibot.stations import STATIONS
-from kalshibot.strategy import evaluate_market, size_signal, taker_fee
+from kalshibot.strategy import (certain_outcome, dead_bracket_signal, evaluate_market, event_divergence,
+                                 size_signal, taker_fee)
 from kalshibot.weather import climate_window, parse_six_hour_groups
-from kalshibot.bot import Bot, event_date
+from kalshibot.bot import Bot, event_date, gate_status
+from kalshibot.backtest import simulate
+from kalshibot.arbscan import bracket_margins
 
 UTC = timezone.utc
 
@@ -134,15 +137,38 @@ def test_budget_is_paced_and_capped(tmp_path):
     bot = Bot.__new__(Bot)
     bot.cfg = cfg(monthly_budget=50, pace_slack=5, max_per_day=4, live=False)
     bot.mode = "paper"
-    bot.journal = Journal(tmp_path / "t.jsonl")
+    bot.db = DB(tmp_path / "t.db")
     now = datetime(2026, 12, 2, 12, tzinfo=UTC)
     b = bot.budget(now)
     assert b["month_left"] == pytest.approx(50 * 2 / 31 + 5)
-    bot.journal.add({"ts": now.isoformat(), "mode": "paper", "ticker": "X", "event": "E", "cost": 3.5, "status": "open"})
+    bot.db.insert("trades", {"ts": now.isoformat(), "mode": "paper", "ticker": "X", "event": "E", "cost": 3.5,
+                             "status": "open"})
     b = bot.budget(now)
     assert b["day_left"] == pytest.approx(0.5)
     end = datetime(2026, 12, 31, 12, tzinfo=UTC)
     assert bot.budget(end)["month_left"] == pytest.approx(50 - 3.5)
+
+
+def test_review_gate(tmp_path):
+    db = DB(tmp_path / "t.db")
+    c = cfg(gate_min_trades=3, gate_min_avg_return=0.01)
+    for pnl in (0.5, -1.0, 0.6):
+        db.insert("trades", {"mode": "paper", "strategy": "forecast", "status": "settled", "cost": 1.0, "pnl": pnl})
+    g = gate_status(db, c)
+    assert g["n"] == 3 and g["avg_return"] == pytest.approx(0.1 / 3) and g["passed"]
+    db.insert("trades", {"mode": "paper", "strategy": "forecast", "status": "settled", "cost": 1.0, "pnl": -1.0})
+    assert not gate_status(db, c)["passed"]
+
+
+def test_live_mode_locked_until_gate_passes(tmp_path, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    c = cfg(live=True, key_id="k", private_key_pem=pem, data_dir=tmp_path)
+    assert Bot(c).mode == "paper"
+    c.gate_override = True
+    assert Bot(c).mode == "live"
 
 
 def test_config_refuses_budget_over_50(monkeypatch):
@@ -166,3 +192,48 @@ def test_request_signature_verifies():
                             padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.DIGEST_LENGTH),
                             hashes.SHA256())
     assert h["KALSHI-ACCESS-KEY"] == "kid"
+
+
+# ---------------------------------------------------------------- dead brackets, divergence, backtest, arb
+def test_certain_outcomes_from_readings():
+    between = {"strike_type": "between", "floor_strike": 60, "cap_strike": 61}
+    assert certain_outcome(between, "high", 63) == "no"     # high already >= 62
+    assert certain_outcome(between, "high", 62) is None     # 1°F safety margin
+    assert certain_outcome({"strike_type": "greater", "floor_strike": 70}, "high", 72) == "yes"
+    assert certain_outcome({"strike_type": "less", "cap_strike": 30}, "low", 28) == "yes"
+    assert certain_outcome({"strike_type": "greater", "floor_strike": 35}, "low", 33) == "no"
+
+
+def test_dead_bracket_only_when_quote_is_stale():
+    m = dict(MARKET, strike_type="between", floor_strike=64, cap_strike=65, no_ask_dollars="0.90")
+    sig = dead_bracket_signal(m, "high", 68, cfg())
+    assert sig and sig.side == "no" and sig.strategy == "dead-bracket"
+    m["no_ask_dollars"] = "0.99"
+    assert dead_bracket_signal(m, "high", 68, cfg()) is None
+
+
+def test_event_divergence():
+    ms = [{"ticker": t, "yes_bid_dollars": b, "yes_ask_dollars": a} for t, b, a in
+          (("a", "0.09", "0.11"), ("b", "0.69", "0.71"), ("c", "0.19", "0.21"))]
+    assert event_divergence(ms, {"a": 0.1, "b": 0.7, "c": 0.2}) == pytest.approx(0.0)
+    assert event_divergence(ms, {"a": 0.8, "b": 0.1, "c": 0.1}) == pytest.approx(0.7)
+
+
+def test_backtest_takes_first_firing_snapshot_per_event():
+    v = {"min_edge": 0.05, "market_weight": 0.0, "min_lead": 3, "max_lead": 36, "max_disagreement": 1.0,
+         "min_price": 0.05, "max_price": 0.95, "min_volume": 0, "max_event_divergence": 1.0}
+    cands = {"E1": [(1, 20, 0, 999, 0.50, 0.30, 0.72, True, 0.1),     # YES edge ~0.185 -> wins
+                    (2, 10, 0, 999, 0.50, 0.10, 0.92, True, 0.1)],    # later, ignored
+             "E2": [(3, 50, 0, 999, 0.90, 0.30, 0.72, False, 0.1)]}   # outside lead window
+    r = simulate(cands, v)
+    assert r["n_trades"] == 1 and r["wins"] == 1
+    cost = 0.30 + 0.07 * 0.3 * 0.7
+    assert r["pnl"] == pytest.approx(round(1 - cost, 2))
+
+
+def test_bracket_margins():
+    ms = [{"status": "active", "yes_ask_dollars": a, "no_ask_dollars": n, "yes_ask_size_fp": "5", "yes_bid_size_fp": "5"}
+          for a, n in (("0.30", "0.72"), ("0.30", "0.72"), ("0.30", "0.72"))]
+    ym, nm = bracket_margins(ms)
+    assert ym == pytest.approx(1 - 3 * (0.30 + 0.02))
+    assert nm == pytest.approx(2 - 3 * (0.72 + 0.02))

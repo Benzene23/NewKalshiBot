@@ -5,3 +5,7 @@ __pycache__/
 *.pem
 *.key
 data/*.tmp
+data/*.db
+data/site/
+data/review.md
+state/
