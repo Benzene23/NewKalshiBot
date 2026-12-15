@@ -1,0 +1,74 @@
+{
+ "KNYC": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/OKX/34,45/forecast/hourly"
+ },
+ "KLAX": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/LOX/149,41/forecast/hourly"
+ },
+ "KDEN": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/BOU/75,66/forecast/hourly"
+ },
+ "KPHX": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/PSR/161,57/forecast/hourly"
+ },
+ "KATL": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/FFC/50,82/forecast/hourly"
+ },
+ "KSFO": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/MTR/85,98/forecast/hourly"
+ },
+ "KLAS": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/VEF/121,94/forecast/hourly"
+ },
+ "KSEA": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/SEW/124,60/forecast/hourly"
+ },
+ "KMIA": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/MFL/105,51/forecast/hourly"
+ },
+ "KSAN": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/SGX/56,15/forecast/hourly"
+ },
+ "KAUS": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/EWX/158,87/forecast/hourly"
+ },
+ "KDFW": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/FWD/81,109/forecast/hourly"
+ },
+ "KHOU": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/HGX/66,89/forecast/hourly"
+ },
+ "KMDW": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/LOT/72,69/forecast/hourly"
+ },
+ "KOKC": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/OUN/94,90/forecast/hourly"
+ },
+ "KPHL": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/PHI/48,75/forecast/hourly"
+ },
+ "KBOS": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/BOX/73,101/forecast/hourly"
+ },
+ "KMSY": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/LIX/61,90/forecast/hourly"
+ },
+ "KSAT": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/EWX/128,59/forecast/hourly"
+ },
+ "KMSP": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/MPX/110,68/forecast/hourly"
+ },
+ "KDCA": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/LWX/97,69/forecast/hourly"
+ },
+ "KTTN": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/PHI/60,95/forecast/hourly"
+ },
+ "KEWR": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/OKX/28,40/forecast/hourly"
+ },
+ "KSDF": {
+  "forecastHourly": "https://api.weather.gov/gridpoints/LMK/51,74/forecast/hourly"
+ }
+}

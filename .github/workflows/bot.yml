@@ -1,0 +1,44 @@
+name: kalshi-weather-bot
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"      # every 2 hours (~360 Actions minutes/month: free)
+  workflow_dispatch: {}
+
+permissions:
+  contents: write                # to commit the trade journal back
+
+concurrency:
+  group: kalshi-bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run bot
+        env:
+          LIVE: ${{ vars.LIVE || 'false' }}
+          KALSHI_ENV: ${{ vars.KALSHI_ENV || 'prod' }}
+          KALSHI_KEY_ID: ${{ secrets.KALSHI_KEY_ID }}
+          KALSHI_PRIVATE_KEY: ${{ secrets.KALSHI_PRIVATE_KEY }}
+          MONTHLY_BUDGET: ${{ vars.MONTHLY_BUDGET || '50' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          python -m kalshibot run --quiet
+          python -m kalshibot report
+      - name: Save journal
+        run: |
+          git config user.name "kalshi-bot"
+          git config user.email "kalshi-bot@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet || git commit -m "bot: update trade journal [skip ci]"
+          git pull --rebase --autostash && git push
