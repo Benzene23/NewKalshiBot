@@ -205,7 +205,9 @@ def build_forecast(wx: WeatherData, st: Station, kind: str, day, now: datetime, 
 def _gap_shape(wx, st, start, obs: dict, val: float, kind: str) -> dict:
     """How likely is it that the real extreme fell between hourly readings?"""
     items = sorted(obs.items())
-    i = next(j for j, (_, v) in enumerate(items) if v == val)
+    i = next((j for j, (_, v) in enumerate(items) if v == val), None)
+    if i is None:
+        return EDGE_GAP  # value came from a 6-hour group that beat every hourly reading
     prev_v = items[i - 1][1] if i > 0 else None
     next_v = items[i + 1][1] if i + 1 < len(items) else None
     if prev_v is None:

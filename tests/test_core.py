@@ -237,3 +237,9 @@ def test_bracket_margins():
     ym, nm = bracket_margins(ms)
     assert ym == pytest.approx(1 - 3 * (0.30 + 0.02))
     assert nm == pytest.approx(2 - 3 * (0.72 + 0.02))
+
+
+def test_gap_shape_when_six_hour_group_beats_hourly_readings():
+    from kalshibot.model import EDGE_GAP, _gap_shape
+    obs = {datetime(2026, 12, 15, 6, tzinfo=UTC): 40.0, datetime(2026, 12, 15, 7, tzinfo=UTC): 41.0}
+    assert _gap_shape(None, STATIONS["KDCA"], datetime(2026, 12, 15, 5, tzinfo=UTC), obs, 38.0, "low") == EDGE_GAP
